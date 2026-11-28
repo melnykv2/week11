@@ -2,48 +2,77 @@
 
 ![infra instance with multiple network](./img/03-multiple-network.png "infra instance with multiple network")
 
-The Terraform code in [`infrastructure/`](./infrastructure) creates a VPC, 2 subnets, 2 HTTP instances (Apache) and 3 DB instances (MariaDB) in AWS (`eu-north-1`). The pipeline is in [`.github/workflows/terraform.yml`](./.github/workflows/terraform.yml).
+The Terraform code in [`infrastructure/`](./infrastructure) creates a VPC with an HTTP and a DB subnet, Apache instances (HTTP) and MariaDB instances (DB) in AWS (`eu-north-1`). The same code is deployed as separate **environments**: `test` and `production`.
 
-> Task 1 (basic pipeline) is preserved at the [`task-1`](https://github.com/melnykv2/week11/tree/task-1) tag.
+> Previous tasks are preserved at the [`task-1`](https://github.com/melnykv2/week11/tree/task-1) and [`task-2`](https://github.com/melnykv2/week11/tree/task-2) tags.
 
-## Implementation
+## Environments
+
+| | `test` | `production` |
+|---|---|---|
+| Settings | [`environments/test.tfvars`](./infrastructure/environments/test.tfvars) | [`environments/production.tfvars`](./infrastructure/environments/production.tfvars) |
+| VPC | `10.10.0.0/16` | `192.168.0.0/16` |
+| Instances | 1 HTTP + 1 DB | 2 HTTP + 3 DB |
+| Terraform state | `env/test/terraform.tfstate` | `env/production/terraform.tfstate` |
+| Approval before apply/destroy | no | yes (GitHub Environment `production`) |
+| Automatic cleanup | every day at 22:00 UTC | never |
+
+Every resource is tagged with `Environment = <name>`, and resource names include the environment (e.g. `vpc-test`, `week11-production-key`).
+
+## Pipeline
+
+[`.github/workflows/terraform.yml`](./.github/workflows/terraform.yml):
 
 ```
-push / PR to main     ──► Init → Format → Validate → TFLint → Trivy → Plan
-Run workflow: apply   ──► (same steps) → Apply → Terratest
-Run workflow: destroy ──► Init → Destroy
+push / PR to main      ──► Lint and Security Check ──► Plan (test) + Plan (production)
+Run workflow: apply    ──► Lint and Security Check ──► Plan (<env>) ──► [approval] ──► Apply and Terratest (<env>)
+Run workflow: destroy  ──► [approval] ──► Destroy (<env>)
 ```
 
-All checks are steps of one job, so if any step fails, the steps after it are skipped. Pushes and PRs only check and plan; AWS changes only when the workflow is started manually.
+- **Checks:** `terraform fmt`, `validate`, TFLint and Trivy. If one fails, nothing after it runs.
+- **Terratest** reads the expected values (CIDRs, instance counts) from the environment's `.tfvars` file. It checks the instances, the VPC and subnets, that the DB is not reachable from the internet, and the `Environment` tags.
+- **Cleanup:** [`.github/workflows/cleanup-test.yml`](./.github/workflows/cleanup-test.yml) destroys `test` every night (and can be run manually).
 
-- **TFLint** checks best practices with the `terraform` and AWS rulesets ([`.tflint.hcl`](./infrastructure/.tflint.hcl)).
-- **Trivy** scans for misconfigurations and hardcoded secrets, and fails on HIGH and CRITICAL findings.
-- **Terratest** ([`test/`](./test)) runs after apply and checks that:
-  - all 5 EC2 instances (2 HTTP, 3 DB) are running
-  - the VPC (`192.168.0.0/16`) and subnets (`192.168.1.0/24`, `192.168.2.0/24`) have the correct CIDRs
-  - the DB instances have no public IP or Elastic IP, so the database is not reachable from the internet
+## Setup
 
-## How to use
-
-1. Create the S3 state bucket (`aws s3api create-bucket ...`) with versioning enabled.
+1. Create the S3 state bucket (with versioning).
 2. In *Settings → Secrets and variables → Actions*, add the secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and the variable `TF_STATE_BUCKET`.
-3. Set `admin_cidr` in [`00-params.tf`](./infrastructure/00-params.tf) to the IP you SSH from (`x.x.x.x/32`).
-4. Open a PR to run the checks and the plan. Use *Actions → Terraform CI/CD → Run workflow* with `apply` or `destroy` to deploy or delete.
+3. In *Settings → Environments*, add **Required reviewers** to `production`.
+
+## How to create a new environment
+
+Example: `staging`.
+
+1. **Add a settings file** `infrastructure/environments/staging.tfvars`, with its own name, VPC/subnet CIDRs and instance lists:
+   ```hcl
+   environment         = "staging"
+   vpc_cidr            = "10.20.0.0/16"
+   network_http        = { subnet_name = "subnet_http", cidr = "10.20.1.0/24" }
+   network_db          = { subnet_name = "subnet_db", cidr = "10.20.2.0/24" }
+   http_instance_names = ["instance-http-1"]
+   db_instance_names   = ["instance-db-1"]
+   ```
+2. **Add `staging`** to the `environment` options in `terraform.yml`. To also plan it on every push/PR, add it to the matrix list `["test", "production"]`.
+3. **Optional:** create a GitHub Environment `staging` with protection rules. Without one, it is created automatically with no approval.
+4. **Deploy:** *Actions → Terraform CI/CD → Run workflow* → action `apply`, environment `staging`.
+
+The state key (`env/staging/terraform.tfstate`) and the Terratest expectations are derived from the environment name, so no other changes are needed. Delete the environment with action `destroy`.
 
 ## Challenges and solutions
 
 | Challenge | Solution |
 |---|---|
-| Runners are deleted after each job, so local Terraform state was lost | Remote S3 backend with locking ([`backend.tf`](./infrastructure/backend.tf)) |
-| TFLint: no version constraint for the AWS provider | Rule `terraform_required_providers` disabled, to keep the original provider configuration (the provider version stays unpinned) |
-| `tflint --init` failed with `403 API rate limit exceeded` (runners share IPs) | The TFLint step uses the workflow's `GITHUB_TOKEN` |
-| Trivy found 14 HIGH/CRITICAL issues | Fixed in code: IMDSv2 required, encrypted root disks, SSH only from `admin_cidr`. Egress to the internet is accepted in [`.trivyignore`](./.trivyignore), because the instances need it for `apt install` |
+| One state file and fixed resource names (e.g. key pair `test-key`) made two environments overwrite or clash with each other | A state key per environment, and an `environment` variable used in names and tags |
+| Terratest had the expected values hardcoded | It reads them from the environment's `.tfvars` file |
+| The cleanup workflow could not be run or scheduled from a branch: GitHub only offers *Run workflow* and `schedule` for workflows on the default branch | Tested it after merging to `main` |
+| GitHub shows names of skipped jobs unevaluated, e.g. `Destroy (${{ inputs.environment }})` | Known GitHub limitation, cosmetic only |
 
 ## Test results
 
 | Run | Result |
 |---|---|
-| [Checks + plan](https://github.com/melnykv2/week11/actions/runs/44191035618) | ✅ TFLint, Trivy and plan passed |
-| [Apply + Terratest](https://github.com/melnykv2/week11/actions/runs/44191409115) | ✅ All 3 Terratest checks passed; both HTTP instances returned "It works" |
-| [Destroy](https://github.com/melnykv2/week11/actions/runs/44192327718) | ✅ No resources left in AWS |
-| [Trivy gate](https://github.com/melnykv2/week11/actions/runs/43447179433) | ❌ Stopped at Trivy, plan skipped (proves the chain stops on failure) |
+| [PR: checks + plan for both environments](https://github.com/melnykv2/week11/actions/runs/46192260942) | ✅ Both plans ran in parallel |
+| [Apply `test`](https://github.com/melnykv2/week11/actions/runs/46192566379) | ✅ No approval needed, Terratest passed |
+| [Apply `production`](https://github.com/melnykv2/week11/actions/runs/46193189930) | ✅ Approved, Terratest passed. Both environments ran side by side |
+| [Cleanup `test`](https://github.com/melnykv2/week11/actions/runs/46194571419) | ✅ Only `test` was destroyed, `production` untouched |
+| [Destroy `production`](https://github.com/melnykv2/week11/actions/runs/46194908761) | ✅ Approved, nothing left in AWS |
