@@ -6,7 +6,7 @@ resource "aws_security_group" "administration" {
   description = "Allow default administration service"
   vpc_id      = aws_vpc.terraform.id
   tags = {
-    Name = "administration"
+    Name = "administration-${var.environment}"
   }
 
   # Open ssh port
@@ -40,7 +40,7 @@ resource "aws_security_group" "web" {
   description = "Allow web incgress trafic"
   vpc_id      = aws_vpc.terraform.id
   tags = {
-    Name = "web"
+    Name = "web-${var.environment}"
   }
 
   # http port
@@ -74,7 +74,7 @@ resource "aws_security_group" "db" {
   description = "Allow db ingress trafic"
   vpc_id      = aws_vpc.terraform.id
   tags = {
-    Name = "db"
+    Name = "db-${var.environment}"
   }
 
   # db port

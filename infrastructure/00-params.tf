@@ -1,9 +1,19 @@
 # parms file for aws ec2 cloud
 
+#### ENVIRONMENT
+variable "environment" {
+  type        = string
+  description = "Environment name, e.g. test or production"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,20}$", var.environment))
+    error_message = "environment must be lowercase letters, digits or hyphens (2-21 characters)."
+  }
+}
+
 #### VPC Network
 variable "vpc_cidr" {
-  type    = string
-  default = "192.168.0.0/16"
+  type = string
 }
 
 variable "admin_cidr" {
@@ -15,31 +25,21 @@ variable "admin_cidr" {
 #### HTTP PARAMS
 variable "network_http" {
   type = map(string)
-  default = {
-    subnet_name = "subnet_http"
-    cidr        = "192.168.1.0/24"
-  }
 }
 
 # Set number of instance
 variable "http_instance_names" {
-  type    = set(string)
-  default = ["instance-http-1", "instance-http-2"]
+  type = set(string)
 }
 
 #### DB PARAMS
 variable "network_db" {
   type = map(string)
-  default = {
-    subnet_name = "subnet_db"
-    cidr        = "192.168.2.0/24"
-  }
 }
 
 # Set number of instance
 variable "db_instance_names" {
-  type    = set(string)
-  default = ["instance-db-1", "instance-db-2", "instance-db-3"]
+  type = set(string)
 }
 
 # Set number of instance

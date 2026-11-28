@@ -19,7 +19,7 @@ resource "aws_instance" "db" {
   subnet_id = aws_subnet.db.id
   user_data = file("scripts/first-boot-db.sh")
   tags = {
-    Name = each.key
+    Name = "${each.key}-${var.environment}"
   }
   # user_data runs only on first boot, so the NAT route must exist before the instance starts
   depends_on = [aws_route_table_association.db]
