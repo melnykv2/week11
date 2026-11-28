@@ -19,7 +19,7 @@ resource "aws_instance" "http" {
     encrypted = true
   }
   tags = {
-    Name = each.key
+    Name = "${each.key}-${var.environment}"
   }
 }
 
@@ -30,6 +30,6 @@ resource "aws_eip" "public_http" {
   instance   = aws_instance.http[each.key].id
   depends_on = [aws_internet_gateway.gw]
   tags = {
-    Name = "public-http-${each.key}"
+    Name = "public-http-${each.key}-${var.environment}"
   }
 }

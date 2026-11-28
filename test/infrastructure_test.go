@@ -15,19 +15,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Expected values, taken from infrastructure/00-params.tf.
-const (
-	expectedVpcCidr        = "192.168.0.0/16"
-	expectedHTTPSubnetCidr = "192.168.1.0/24"
-	expectedDBSubnetCidr   = "192.168.2.0/24"
-	expectedInstanceType   = "t3.micro"
-	expectedHTTPInstances  = 2
-	expectedDBInstances    = 3
-)
+// Same for every environment (hardcoded in the instance resources).
+const expectedInstanceType = "t3.micro"
 
 // TestInfrastructure runs against infrastructure that the pipeline has already applied.
 // It only reads Terraform outputs and AWS APIs; it never creates or destroys anything.
 func TestInfrastructure(t *testing.T) {
+	// The pipeline sets TF_ENV to the environment that was just applied.
+	envName := os.Getenv("TF_ENV")
+	require.NotEmpty(t, envName, "TF_ENV must be set, e.g. TF_ENV=test")
+
+	// Expected values come from the same file that was used to create the environment.
+	varFile := "../infrastructure/environments/" + envName + ".tfvars"
+	expectedVpcCidr := terraform.GetVariableAsStringFromVarFile(t, varFile, "vpc_cidr")
+	expectedHTTPSubnetCidr := terraform.GetVariableAsMapFromVarFile(t, varFile, "network_http")["cidr"]
+	expectedDBSubnetCidr := terraform.GetVariableAsMapFromVarFile(t, varFile, "network_db")["cidr"]
+	expectedHTTPInstances := len(terraform.GetVariableAsListFromVarFile(t, varFile, "http_instance_names"))
+	expectedDBInstances := len(terraform.GetVariableAsListFromVarFile(t, varFile, "db_instance_names"))
+
 	region := os.Getenv("AWS_REGION")
 	if region == "" {
 		region = "eu-north-1"
@@ -99,6 +104,16 @@ func TestInfrastructure(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, addresses.Addresses, "DB instances must not have Elastic IPs")
 	})
+
+	t.Run("Resources are tagged with the environment", func(t *testing.T) {
+		for id, inst := range mergeInstances(httpInstances, dbInstances) {
+			assert.Equal(t, envName, tagValue(inst.Tags, "Environment"), "instance %s Environment tag", id)
+		}
+
+		vpcID := aws.ToString(mergeInstances(httpInstances, dbInstances)[keys(httpOutput)[0]].VpcId)
+		vpc := awstt.GetVpcById(t, vpcID, region)
+		assert.Equal(t, envName, vpc.Tags["Environment"], "VPC Environment tag")
+	})
 }
 
 func describeInstances(t *testing.T, client *ec2.Client, ids []string) map[string]types.Instance {
@@ -142,4 +157,13 @@ func values(m map[string]string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+func tagValue(tags []types.Tag, key string) string {
+	for _, tag := range tags {
+		if aws.ToString(tag.Key) == key {
+			return aws.ToString(tag.Value)
+		}
+	}
+	return ""
 }

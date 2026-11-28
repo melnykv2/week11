@@ -25,13 +25,16 @@ on:
           - apply
           - destroy
         default: plan
+      environment:
+        description: 'Environment'
+        type: choice
+        options:
+          - test
+          - production
+        default: test
 
 permissions:
   contents: read
-
-concurrency:
-  group: terraform
-  cancel-in-progress: false
 
 env:
   AWS_REGION: 'eu-north-1'
@@ -39,8 +42,8 @@ env:
   TFLINT_VERSION: '0.66.0'
 
 jobs:
-  terraform:
-    name: 'Lint, Security Check and Plan'
+  checks:
+    name: 'Lint and Security Check'
     if: github.event_name != 'workflow_dispatch' || inputs.action != 'destroy'
     runs-on: ubuntu-latest
     defaults:
@@ -51,18 +54,10 @@ jobs:
       - name: 'Checkout'
         uses: actions/checkout@v4
 
-      - name: 'Configure AWS credentials'
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ env.AWS_REGION }}
-
       - name: 'Set up Terraform'
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
 
       - name: 'Install TFLint'
         run: |
@@ -71,7 +66,7 @@ jobs:
           tflint --version
 
       - name: 'Terraform Init'
-        run: terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+        run: terraform init -backend=false
 
       - name: 'Terraform Format'
         run: terraform fmt -check -recursive
@@ -97,14 +92,53 @@ jobs:
           exit-code: 1
           severity: HIGH,CRITICAL
 
+  plan:
+    name: 'Plan (${{ matrix.environment }})'
+    needs: checks
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # manual run: only the chosen environment; push/PR: both
+        environment: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.environment) || '["test", "production"]') }}
+    concurrency:
+      group: terraform-${{ matrix.environment }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: infrastructure
+
+    steps:
+      - name: 'Checkout'
+        uses: actions/checkout@v4
+
+      - name: 'Configure AWS credentials'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 'Set up Terraform'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: 'Terraform Init'
+        run: >-
+          terraform init
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=env/${{ matrix.environment }}/terraform.tfstate"
+
       - name: 'Terraform Plan'
-        run: terraform plan -out=tfplan
+        run: terraform plan -var-file=environments/${{ matrix.environment }}.tfvars -out=tfplan
 
       - name: 'Upload plan'
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
         uses: actions/upload-artifact@v4
         with:
-          name: tfplan
+          name: tfplan-${{ matrix.environment }}
           path: |
             infrastructure/tfplan
             infrastructure/.terraform.lock.hcl
@@ -112,11 +146,14 @@ jobs:
           retention-days: 1
 
   apply:
-    name: 'Apply and Terratest'
-    needs: terraform
+    name: 'Apply and Terratest (${{ inputs.environment }})'
+    needs: plan
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
     runs-on: ubuntu-latest
-    environment: production # waits for a reviewer's approval
+    environment: ${{ inputs.environment }} # production waits for a reviewer's approval
+    concurrency:
+      group: terraform-${{ inputs.environment }}
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: infrastructure
@@ -141,11 +178,14 @@ jobs:
       - name: 'Download plan'
         uses: actions/download-artifact@v4
         with:
-          name: tfplan
+          name: tfplan-${{ inputs.environment }}
           path: infrastructure
 
       - name: 'Terraform Init'
-        run: terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+        run: >-
+          terraform init
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=env/${{ inputs.environment }}/terraform.tfstate"
 
       - name: 'Terraform Apply'
         run: terraform apply tfplan
@@ -158,15 +198,20 @@ jobs:
 
       - name: 'Terratest'
         working-directory: test
+        env:
+          TF_ENV: ${{ inputs.environment }}
         run: |
           go mod tidy
           go test -v -count=1 -timeout 15m ./...
 
   destroy:
-    name: 'Destroy'
+    name: 'Destroy (${{ inputs.environment }})'
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy'
     runs-on: ubuntu-latest
-    environment: production # waits for a reviewer's approval
+    environment: ${{ inputs.environment }} # production waits for a reviewer's approval
+    concurrency:
+      group: terraform-${{ inputs.environment }}
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: infrastructure
@@ -188,7 +233,10 @@ jobs:
           terraform_version: ${{ env.TF_VERSION }}
 
       - name: 'Terraform Init'
-        run: terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+        run: >-
+          terraform init
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=env/${{ inputs.environment }}/terraform.tfstate"
 
       - name: 'Terraform Destroy'
-        run: terraform destroy -auto-approve
+        run: terraform destroy -var-file=environments/${{ inputs.environment }}.tfvars -auto-approve
