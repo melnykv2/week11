@@ -9,6 +9,15 @@ resource "aws_route_table" "public" {
   }
 }
 
+# Private routing table: db instances reach the internet through the NAT gateway
+resource "aws_route_table" "private" {
+  vpc_id = aws_vpc.terraform.id
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.nat.id
+  }
+}
+
 # Associate http route
 resource "aws_route_table_association" "http" {
   subnet_id      = aws_subnet.http.id
@@ -18,6 +27,6 @@ resource "aws_route_table_association" "http" {
 # Associate db route
 resource "aws_route_table_association" "db" {
   subnet_id      = aws_subnet.db.id
-  route_table_id = aws_route_table.public.id
+  route_table_id = aws_route_table.private.id
 }
 

@@ -40,7 +40,7 @@ env:
 
 jobs:
   terraform:
-    name: 'Lint, Security Check, Plan and Apply'
+    name: 'Lint, Security Check and Plan'
     if: github.event_name != 'workflow_dispatch' || inputs.action != 'destroy'
     runs-on: ubuntu-latest
     defaults:
@@ -100,19 +100,63 @@ jobs:
       - name: 'Terraform Plan'
         run: terraform plan -out=tfplan
 
-      - name: 'Terraform Apply'
+      - name: 'Upload plan'
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: |
+            infrastructure/tfplan
+            infrastructure/.terraform.lock.hcl
+          include-hidden-files: true
+          retention-days: 1
+
+  apply:
+    name: 'Apply and Terratest'
+    needs: terraform
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
+    runs-on: ubuntu-latest
+    environment: production # waits for a reviewer's approval
+    defaults:
+      run:
+        working-directory: infrastructure
+
+    steps:
+      - name: 'Checkout'
+        uses: actions/checkout@v4
+
+      - name: 'Configure AWS credentials'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 'Set up Terraform'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: 'Download plan'
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
+          path: infrastructure
+
+      - name: 'Terraform Init'
+        run: terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: 'Terraform Apply'
         run: terraform apply tfplan
 
       - name: 'Set up Go'
-        if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
         uses: actions/setup-go@v5
         with:
           go-version-file: test/go.mod
           cache: false
 
       - name: 'Terratest'
-        if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
         working-directory: test
         run: |
           go mod tidy
@@ -122,6 +166,7 @@ jobs:
     name: 'Destroy'
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy'
     runs-on: ubuntu-latest
+    environment: production # waits for a reviewer's approval
     defaults:
       run:
         working-directory: infrastructure

@@ -21,4 +21,6 @@ resource "aws_instance" "db" {
   tags = {
     Name = each.key
   }
+  # user_data runs only on first boot, so the NAT route must exist before the instance starts
+  depends_on = [aws_route_table_association.db]
 }

@@ -37,3 +37,22 @@ resource "aws_internet_gateway" "gw" {
   }
 }
 
+# Public IP for the NAT gateway
+resource "aws_eip" "nat" {
+  domain     = "vpc"
+  depends_on = [aws_internet_gateway.gw]
+  tags = {
+    Name = "nat-gateway"
+  }
+}
+
+# NAT gateway in the public (http) subnet: gives the db subnet outbound-only internet access
+resource "aws_nat_gateway" "nat" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = aws_subnet.http.id
+  depends_on    = [aws_internet_gateway.gw]
+  tags = {
+    Name = "nat-gateway"
+  }
+}
+
