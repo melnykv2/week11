@@ -45,7 +45,7 @@ jobs:
   checks:
     name: 'Lint and Security Check'
     if: github.event_name != 'workflow_dispatch' || inputs.action != 'destroy'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, week11]
     defaults:
       run:
         working-directory: infrastructure
@@ -95,11 +95,10 @@ jobs:
   plan:
     name: 'Plan (${{ matrix.environment }})'
     needs: checks
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, week11]
     strategy:
       fail-fast: false
       matrix:
-        # manual run: only the chosen environment; push/PR: both
         environment: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.environment) || '["test", "production"]') }}
     concurrency:
       group: terraform-${{ matrix.environment }}
@@ -149,8 +148,8 @@ jobs:
     name: 'Apply and Terratest (${{ inputs.environment }})'
     needs: plan
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }} # production waits for a reviewer's approval
+    runs-on: [self-hosted, week11]
+    environment: ${{ inputs.environment }}
     concurrency:
       group: terraform-${{ inputs.environment }}
       cancel-in-progress: false
@@ -207,8 +206,8 @@ jobs:
   destroy:
     name: 'Destroy (${{ inputs.environment }})'
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy'
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }} # production waits for a reviewer's approval
+    runs-on: [self-hosted, week11]
+    environment: ${{ inputs.environment }}
     concurrency:
       group: terraform-${{ inputs.environment }}
       cancel-in-progress: false

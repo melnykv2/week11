@@ -1,0 +1,7 @@
+# Terraform working directories (provider binaries, downloaded modules)
+.terraform/
+
+# Local state and plan files (state lives in S3)
+*.tfstate
+*.tfstate.*
+tfplan

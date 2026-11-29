@@ -2,13 +2,12 @@ name: Cleanup test environment
 
 on:
   schedule:
-    - cron: '0 22 * * *' # every day at 22:00 UTC
-  workflow_dispatch: # allows a manual run, e.g. for testing
+    - cron: '0 22 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# same queue as the main pipeline, so it never runs during a test apply
 concurrency:
   group: terraform-test
   cancel-in-progress: false
