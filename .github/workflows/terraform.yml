@@ -200,6 +200,9 @@ jobs:
         working-directory: test
         env:
           TF_ENV: ${{ inputs.environment }}
+          GOFLAGS: -p=1 # compile one package at a time
+          GOMAXPROCS: 1 # one compiler thread: much lower peak memory
+          GOGC: 50 # collect garbage more often: less memory, more CPU
         run: |
           go mod tidy
           go test -v -count=1 -timeout 15m ./...
