@@ -21,5 +21,5 @@ variable "runner_version" {
 
 variable "instance_type" {
   type    = string
-  default = "c7i-flex.large"
+  default = "t3.small"
 }
