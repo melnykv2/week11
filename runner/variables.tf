@@ -21,5 +21,5 @@ variable "runner_version" {
 
 variable "instance_type" {
   type    = string
-  default = "t3.small"
+  default = "c7i-flex.large" # 4 GB: smallest free-tier-eligible type that runs the full pipeline
 }
